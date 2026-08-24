@@ -8,6 +8,7 @@ use serde_json::json;
 use serenity::all::*;
 use translators::{GoogleTranslator, Translator};
 use url::Url;
+use wana_kana::ConvertJapanese;
 
 struct Handler {
     translator: GoogleTranslator,
@@ -15,6 +16,14 @@ struct Handler {
     channels: HashMap<String, u64>,
     webhooks: HashMap<String, Url>,
     features: HashMap<String, HashSet<String>>,
+}
+
+impl Handler {
+    fn has_feature(&self, language: &str, feature: &str) -> bool {
+        self.features
+            .get(language)
+            .map_or(false, |features| features.contains(feature))
+    }
 }
 
 #[async_trait]
@@ -40,6 +49,17 @@ impl EventHandler for Handler {
                 .await;
         };
 
+        let mut content = msg.content.trim().to_string();
+        if content.is_empty() {
+            eprintln!("Message content is empty");
+            react_warning().await;
+            return;
+        }
+
+        if self.has_feature(&language, "in-romaji") {
+            content = content.to_kana();
+        }
+
         for target_language in self
             .languages
             .iter()
@@ -54,7 +74,7 @@ impl EventHandler for Handler {
 
             let Ok(mut translation) = self
                 .translator
-                .translate_async(&msg.content, &language, target_language)
+                .translate_async(&content, &language, target_language)
                 .await
             else {
                 eprintln!("Failed to translate");
@@ -75,13 +95,8 @@ impl EventHandler for Handler {
                 continue;
             };
 
-            if self
-                .features
-                .get(target_language)
-                .map_or(false, |features| features.contains("kakasi"))
-            {
-                translation
-                    .push_str(format!("\n-# {}", kakasi::convert(&translation).romaji).as_str());
+            if self.has_feature(target_language, "out-romaji") {
+                translation.push_str(format!("\n-# {}", translation.to_romaji()).as_str());
             }
 
             if ctx
